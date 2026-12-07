@@ -1,43 +1,49 @@
 package config
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"time"
 
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 )
 
-func NewLogger(config *LogConfig) zerolog.Logger {
-	var writers []io.Writer
-
-	level, err := zerolog.ParseLevel(config.Level)
+// NewLogger builds the logger. The log file, if any, stays open for the life
+// of the process.
+func NewLogger(cfg LogConfig) (zerolog.Logger, error) {
+	level, err := zerolog.ParseLevel(cfg.Level)
 	if err != nil {
-		log.Fatal().Err(err).Msg("Unable to prase log level")
+		return zerolog.Logger{}, fmt.Errorf("log level: %w", err)
 	}
+
 	zerolog.SetGlobalLevel(level)
 
-	if config.Console != nil {
-		if config.Console.Json {
+	var writers []io.Writer
+
+	if cfg.Console.Enabled {
+		if cfg.Console.JSON {
 			writers = append(writers, os.Stdout)
 		} else {
 			writers = append(writers, zerolog.ConsoleWriter{
 				Out:        os.Stdout,
-				NoColor:    !config.Console.Color,
+				NoColor:    !cfg.Console.Color,
 				TimeFormat: time.RFC3339,
 			})
 		}
 	}
 
-	if config.File != nil {
-		file, err := os.OpenFile(config.File.Path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0666)
+	if cfg.File.Path != "" {
+		file, err := os.OpenFile(
+			cfg.File.Path,
+			os.O_WRONLY|os.O_CREATE|os.O_APPEND,
+			0o644,
+		)
 		if err != nil {
-			panic(err)
+			return zerolog.Logger{}, fmt.Errorf("log file: %w", err)
 		}
-		// Fix: defer file.Close()
 
-		if config.File.Json {
+		if cfg.File.JSON {
 			writers = append(writers, file)
 		} else {
 			writers = append(writers, zerolog.ConsoleWriter{
@@ -48,15 +54,8 @@ func NewLogger(config *LogConfig) zerolog.Logger {
 		}
 	}
 
-	// 	if !reflect.DeepEqual(zerolog.ConsoleWriter{}, writer) {
-	// 		writer.FormatLevel = func(i interface{}) string {
-	// 			return strings.ToUpper(fmt.Sprintf("| %s |", i))
-	// 		}
-	// 		// writer.FormatMessage = func(i interface{}) string {
-	// 		// 	return fmt.Sprintf("%s | %s", guid.String(), i)
-	// 		// }
-	// 		writers = append(writers, writer)
-	// 	}
-
-	return zerolog.New(io.MultiWriter(writers...))
+	return zerolog.New(zerolog.MultiLevelWriter(writers...)).
+		With().
+		Timestamp().
+		Logger(), nil
 }

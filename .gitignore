@@ -1,4 +1,11 @@
-/build
-/resources
-fakesmtpd.yml
+/postiche
+/dist/
+.DS_Store
+postiche.yml
+postiche.db*
 *.log
+
+# Local leftovers from FakeSMTPd
+/build/
+/resources/
+fakesmtpd.yml
