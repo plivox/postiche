@@ -5,7 +5,3 @@ postiche.yml
 postiche.db*
 *.log
 
-# Local leftovers from FakeSMTPd
-/build/
-/resources/
-fakesmtpd.yml

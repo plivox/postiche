@@ -34,6 +34,32 @@ go install github.com/plivox/postiche/cmd/postiche@latest
 
 > On macOS, a binary downloaded with a browser is blocked by Gatekeeper because it isn't signed. Run `xattr -d com.apple.quarantine postiche` once, or use the install script above.
 
+### Docker
+
+A small [distroless](https://github.com/GoogleContainerTools/distroless) image (no shell, about 7 MB compressed) is published for `linux/amd64` and `linux/arm64`, tagged with the version (`0.3.0`), the minor version (`0.3`) and `latest`:
+
+```sh
+docker run --rm -p 2525:2525 -p 1143:1143 -p 8025:8025 ghcr.io/plivox/postiche
+docker exec <container> postiche account add '*@example.com' -p secret
+```
+
+In the image, the servers listen on every interface and the database is `/home/nonroot/postiche.db`: mount a volume on `/home/nonroot` to keep it. The image runs as `nonroot` (uid 65532).
+
+To add Postiche to another image, copy the binary from it:
+
+```dockerfile
+COPY --from=ghcr.io/plivox/postiche:0.3 /usr/local/bin/postiche /usr/local/bin/postiche
+```
+
+With Docker Compose, next to the application under test:
+
+```yaml
+services:
+  mail:
+    image: ghcr.io/plivox/postiche:0.3
+    ports: ["1143:1143", "8025:8025"]  # SMTP is reached on mail:2525
+```
+
 ## Usage
 
 ```sh
@@ -177,8 +203,9 @@ Code layout: `cmd/postiche` (entry point), `internal/cli` (commands), `internal/
    - builds the binaries for Linux, macOS and Windows (amd64, arm64);
    - publishes the GitHub release with archives, checksums and a changelog from the commits;
    - updates the `postiche` cask in [plivox/homebrew-tap](https://github.com/plivox/homebrew-tap).
+   - pushes the Docker image to `ghcr.io/plivox/postiche` for `linux/amd64` and `linux/arm64`.
 
-To try the release locally without publishing: `go run github.com/goreleaser/goreleaser/v2@latest release --snapshot --clean` (output in `dist/`).
+To try the release locally without publishing: `go run github.com/goreleaser/goreleaser/v2@latest release --snapshot --clean` (output in `dist/`; the images are loaded in Docker with an `-amd64` or `-arm64` suffix).
 
 The cask is pushed with the `HOMEBREW_TAP_GITHUB_TOKEN` secret, a fine-grained token with *Contents: read and write* on `plivox/homebrew-tap`. Renew it before it expires, or the release fails at the Homebrew step.
 
