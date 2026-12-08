@@ -27,6 +27,25 @@ archives:
       - LICENSE
       - postiche.example.yml
 
+dockers_v2:
+  - images:
+      - ghcr.io/plivox/postiche
+    tags:
+      - "{{ .Version }}"
+      - "{{ if not .Prerelease }}{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if not .Prerelease }}latest{{ end }}"
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    labels:
+      org.opencontainers.image.title: "{{ .ProjectName }}"
+      org.opencontainers.image.description: Fake SMTP and IMAP servers for development
+      org.opencontainers.image.source: https://github.com/plivox/postiche
+      org.opencontainers.image.licenses: GPL-3.0-only
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .Date }}"
+
 checksum:
   name_template: checksums.txt
 
@@ -44,7 +63,7 @@ homebrew_casks:
     description: Fake mail servers for development
     hooks:
       post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/postiche"]
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/postiche"]
           end
