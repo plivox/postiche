@@ -6,6 +6,7 @@ import (
 	"net"
 	"strings"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
@@ -16,6 +17,9 @@ type Config struct {
 	SMTP  SMTPConfig  `mapstructure:"smtp"`
 	IMAP  IMAPConfig  `mapstructure:"imap"`
 	API   APIConfig   `mapstructure:"api"`
+
+	// Accounts are created, or their password updated, when serve starts.
+	Accounts []AccountConfig `mapstructure:"accounts"`
 }
 
 type LogConfig struct {
@@ -110,6 +114,7 @@ var defaults = map[string]any{
 	"api.address":         "127.0.0.1:8025",
 	"api.token":           "",
 	"api.url":             "",
+	"accounts":            []any{},
 }
 
 // Command-line flags and the settings they override.
@@ -163,7 +168,14 @@ func Load(path string, flags *pflag.FlagSet) (*Config, error) {
 	}
 
 	var cfg Config
-	if err := v.Unmarshal(&cfg); err != nil {
+	if err := v.Unmarshal(&cfg, viper.DecodeHook(
+		mapstructure.ComposeDecodeHookFunc(
+			accountsHook(),
+			// viper's default hooks
+			mapstructure.StringToTimeDurationHookFunc(),
+			mapstructure.StringToSliceHookFunc(","),
+		),
+	)); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 

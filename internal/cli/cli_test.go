@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/plivox/postiche/internal/api"
+	"github.com/plivox/postiche/internal/config"
 	"github.com/plivox/postiche/internal/store"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -18,7 +19,12 @@ import (
 // the previous run.
 func resetFlags(cmd *cobra.Command) {
 	reset := func(f *pflag.Flag) {
-		_ = f.Value.Set(f.DefValue)
+		if v, ok := f.Value.(pflag.SliceValue); ok {
+			_ = v.Replace(nil)
+		} else {
+			_ = f.Value.Set(f.DefValue)
+		}
+
 		f.Changed = false
 	}
 
@@ -131,5 +137,46 @@ func TestCommands(t *testing.T) {
 	if _, err := unreachable.run("", "queue", "list"); err == nil ||
 		!strings.Contains(err.Error(), "postiche serve") {
 		t.Errorf("unreachable API: %v", err)
+	}
+}
+
+func TestEnsureAccounts(t *testing.T) {
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+
+	saved, savedFlags := cfg, flagAccounts
+
+	t.Cleanup(func() { cfg, flagAccounts = saved, savedFlags })
+
+	cfg = &config.Config{Accounts: []config.AccountConfig{
+		{Address: "*", Password: "ecopro"},
+	}}
+	flagAccounts = []string{"bob@dev.test:pw"}
+
+	// Twice: the second run changes nothing.
+	for range 2 {
+		if err := ensureAccounts(ctx, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	accounts, err := st.Accounts(ctx)
+	if err != nil || len(accounts) != 2 {
+		t.Fatalf("accounts: %+v, %v", accounts, err)
+	}
+
+	if _, err := st.Authenticate(ctx, "anyone@dev.test", "ecopro"); err != nil {
+		t.Errorf("catch-all login: %v", err)
+	}
+
+	flagAccounts = []string{"no-password"}
+
+	if err := ensureAccounts(ctx, st); err == nil {
+		t.Error("invalid --account accepted")
 	}
 }
