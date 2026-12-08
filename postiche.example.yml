@@ -1,0 +1,37 @@
+# Copy to postiche.yml (in ., ~/.config/postiche or /etc/postiche), or pass
+# --config. Every setting can also be set with a POSTICHE_* environment
+# variable, e.g. POSTICHE_SMTP_ADDRESS=0.0.0.0:2525.
+
+log:
+  level: info # debug also logs the whole messages and the API requests
+  console:
+    enabled: true
+    color: true
+    json: false
+  file:
+    path: "" # e.g. ./postiche.log
+    json: true
+
+store:
+  path: postiche.db # SQLite database, ":memory:" keeps nothing on disk
+
+smtp:
+  enabled: true
+  address: 127.0.0.1:2525
+  domain: localhost
+  tls: # set both to offer STARTTLS
+    cert: ""
+    key: ""
+
+imap:
+  enabled: true
+  address: 127.0.0.1:1143
+  tls: # set both to offer STARTTLS
+    cert: ""
+    key: ""
+
+api:
+  enabled: true
+  address: 127.0.0.1:8025
+  token: "" # if set, send "Authorization: Bearer <token>"
+  url: "" # where the CLI commands reach the API, default http://<address>

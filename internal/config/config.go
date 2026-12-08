@@ -1,99 +1,171 @@
 package config
 
 import (
+	"errors"
+	"fmt"
+	"net"
 	"strings"
 
-	"github.com/imdario/mergo"
-	"github.com/rs/zerolog/log"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
 type Config struct {
-	Server *Server    `mapstructure:"server"`
-	Log    *LogConfig `mapstructure:"log"`
-}
-
-type Server struct {
-	Address  string `mapstructure:"address"`
-	Domain   string `mapstructure:"domain"`
-	TLS      bool   `mapstructure:"tls"`
-	Insecure bool   `mapstructure:"insecure"`
-	CACert   string `mapstructure:"cacert"`
+	Log   LogConfig   `mapstructure:"log"`
+	Store StoreConfig `mapstructure:"store"`
+	SMTP  SMTPConfig  `mapstructure:"smtp"`
+	IMAP  IMAPConfig  `mapstructure:"imap"`
+	API   APIConfig   `mapstructure:"api"`
 }
 
 type LogConfig struct {
-	Level   string            `mapstructure:"level"`
-	Console *LogConfigConsole `mapstructure:"console"`
-	File    *LogConfigFile    `mapstructure:"file"`
-	Syslog  *LogConfigSyslog  `mapstructure:"syslog"`
+	Level   string           `mapstructure:"level"`
+	Console LogConsoleConfig `mapstructure:"console"`
+	File    LogFileConfig    `mapstructure:"file"`
 }
 
-type LogConfigConsole struct {
-	Color bool `mapstructure:"color"`
-	Json  bool `mapstructure:"json"`
+type LogConsoleConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	Color   bool `mapstructure:"color"`
+	JSON    bool `mapstructure:"json"`
 }
 
-type LogConfigFile struct {
+type LogFileConfig struct {
 	Path string `mapstructure:"path"`
-	Json bool   `mapstructure:"json"`
+	JSON bool   `mapstructure:"json"`
 }
 
-type LogConfigSyslog struct{}
-
-func (c *Config) setDefault() error {
-	return mergo.Merge(c, &Config{
-		Server: &Server{
-			Address:  "127.0.0.1:2525",
-			Domain:   "localhost",
-			TLS:      false,
-			Insecure: false,
-			CACert:   "",
-		},
-		Log: &LogConfig{
-			Level: "info",
-			Console: &LogConfigConsole{
-				Color: true,
-				Json:  false,
-			},
-		},
-	})
+// StoreConfig is the SQLite database. ":memory:" keeps nothing on disk.
+type StoreConfig struct {
+	Path string `mapstructure:"path"`
 }
 
-func NewConfig(configPath string) *Config {
-	var config = &Config{}
+type SMTPConfig struct {
+	Enabled bool      `mapstructure:"enabled"`
+	Address string    `mapstructure:"address"`
+	Domain  string    `mapstructure:"domain"`
+	TLS     TLSConfig `mapstructure:"tls"`
+}
 
-	if err := config.setDefault(); err != nil {
-		log.Fatal().Err(err).Msg("Unable to set default configuration")
+type IMAPConfig struct {
+	Enabled bool      `mapstructure:"enabled"`
+	Address string    `mapstructure:"address"`
+	TLS     TLSConfig `mapstructure:"tls"`
+}
+
+// APIConfig is the HTTP API. When Token is set, requests must send it as
+// "Authorization: Bearer <token>". URL is where the CLI commands reach the
+// API; by default, Address.
+type APIConfig struct {
+	Enabled bool   `mapstructure:"enabled"`
+	Address string `mapstructure:"address"`
+	Token   string `mapstructure:"token"`
+	URL     string `mapstructure:"url"`
+}
+
+// ClientURL returns the URL of the API for the CLI commands.
+func (c APIConfig) ClientURL() string {
+	if c.URL != "" {
+		return c.URL
 	}
 
-	if configPath != "" {
-		viper.SetConfigFile(configPath)
+	host, port, err := net.SplitHostPort(c.Address)
+	if err != nil {
+		return "http://" + c.Address
+	}
 
+	// A server listening on every address is reached on the loopback.
+	if host == "" ||
+		net.ParseIP(host) != nil && net.ParseIP(host).IsUnspecified() {
+		host = "127.0.0.1"
+	}
+
+	return "http://" + net.JoinHostPort(host, port)
+}
+
+// TLSConfig enables STARTTLS when both files are set.
+type TLSConfig struct {
+	Cert string `mapstructure:"cert"`
+	Key  string `mapstructure:"key"`
+}
+
+var defaults = map[string]any{
+	"log.level":           "info",
+	"log.console.enabled": true,
+	"log.console.color":   true,
+	"log.console.json":    false,
+	"log.file.path":       "",
+	"log.file.json":       true,
+	"store.path":          "postiche.db",
+	"smtp.enabled":        true,
+	"smtp.address":        "127.0.0.1:2525",
+	"smtp.domain":         "localhost",
+	"smtp.tls.cert":       "",
+	"smtp.tls.key":        "",
+	"imap.enabled":        true,
+	"imap.address":        "127.0.0.1:1143",
+	"imap.tls.cert":       "",
+	"imap.tls.key":        "",
+	"api.enabled":         true,
+	"api.address":         "127.0.0.1:8025",
+	"api.token":           "",
+	"api.url":             "",
+}
+
+// Command-line flags and the settings they override.
+var flagKeys = map[string]string{
+	"log-level":    "log.level",
+	"smtp-address": "smtp.address",
+	"smtp-domain":  "smtp.domain",
+	"imap-address": "imap.address",
+	"api-address":  "api.address",
+	"api-url":      "api.url",
+	"store":        "store.path",
+}
+
+// Load reads the configuration, by order of precedence, from the flags, the
+// POSTICHE_* environment variables, the config file and the defaults. The
+// config file is optional unless path is set.
+func Load(path string, flags *pflag.FlagSet) (*Config, error) {
+	v := viper.New()
+
+	for key, value := range defaults {
+		v.SetDefault(key, value)
+	}
+
+	for name, key := range flagKeys {
+		if flag := flags.Lookup(name); flag != nil {
+			if err := v.BindPFlag(key, flag); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	v.SetEnvPrefix("postiche")
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
+	v.AutomaticEnv()
+
+	if path != "" {
+		v.SetConfigFile(path)
 	} else {
-		viper.SetConfigName("fakesmtpd")
-		viper.SetConfigType("yaml")
-
-		viper.AddConfigPath(".")
-		viper.AddConfigPath("$HOME/.config/fakesmtpd")
-		viper.AddConfigPath("/etc/fakesmtpd/")
+		v.SetConfigName("postiche")
+		v.SetConfigType("yaml")
+		v.AddConfigPath(".")
+		v.AddConfigPath("$HOME/.config/postiche")
+		v.AddConfigPath("/etc/postiche")
 	}
 
-	viper.SetEnvPrefix("fakesmtpd")
-	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_", ".", "_"))
-	viper.AutomaticEnv()
-
-	if err := viper.ReadInConfig(); err != nil {
-		log.Fatal().Msgf("Unable to read the configuration file: %s\n", viper.ConfigFileUsed())
+	if err := v.ReadInConfig(); err != nil {
+		var notFound viper.ConfigFileNotFoundError
+		if path != "" || !errors.As(err, &notFound) {
+			return nil, fmt.Errorf("read config: %w", err)
+		}
 	}
 
-	// Workaround because viper does not treat env vars the same as other config
-	for _, key := range viper.AllKeys() {
-		viper.Set(key, viper.Get(key))
+	var cfg Config
+	if err := v.Unmarshal(&cfg); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
 	}
 
-	if err := viper.Unmarshal(&config); err != nil {
-		log.Fatal().Err(err).Msg("Unable to parse configuration")
-	}
-
-	return config
+	return &cfg, nil
 }
