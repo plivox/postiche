@@ -57,6 +57,8 @@ With Docker Compose, next to the application under test:
 services:
   mail:
     image: ghcr.io/plivox/postiche:0.3
+    environment:
+      POSTICHE_ACCOUNTS: "*:secret"  # one mailbox for every address
     ports: ["1143:1143", "8025:8025"]  # SMTP is reached on mail:2525
 ```
 
@@ -94,6 +96,24 @@ Every message received over SMTP goes to the **queue**, with one line per recipi
 A catch-all gets a message once, even when it is sent to several of its addresses. Recipients that match no account stay *pending*: the message is delivered to them as soon as an account that gets their address is created. A message is `pending` until every recipient has received it, `delivered` after, and the queue tells which account got it for each recipient.
 
 Messages stay in the queue after delivery. Deleting a message from the queue also deletes it from the mailboxes; deleting it from a mailbox leaves it in the queue.
+
+### Accounts at startup
+
+`serve` creates the accounts of its configuration when it starts, or updates their password if it changed, and delivers them the messages waiting in the queue. The accounts created with the API or the CLI stay as they are. Give them, as `address:password`, in any of these:
+
+```sh
+POSTICHE_ACCOUNTS='*:secret,bob@example.com:pw' postiche serve   # separated by commas or new lines
+postiche serve --account '*:secret' --account bob@example.com:pw  # added to the others
+```
+
+```yaml
+accounts:
+  - address: "*@example.com"
+    password: secret
+  - bob@example.com:pw
+```
+
+The password is what follows the first colon; with `POSTICHE_ACCOUNTS`, it cannot contain a comma.
 
 ### CLI
 
@@ -164,6 +184,7 @@ Settings are read, by order of precedence, from the flags, the `POSTICHE_*` envi
 | `smtp.enabled`, `imap.enabled`, `api.enabled` |    | `POSTICHE_SMTP_ENABLED`…          | `true`           |
 | `smtp.tls`, `imap.tls` (`cert`, `key`) |           | `POSTICHE_SMTP_TLS_CERT`…         | (no STARTTLS)    |
 | `log.level`                     | `--log-level`    | `POSTICHE_LOG_LEVEL`              | `info`           |
+| `accounts`                      | `--account`      | `POSTICHE_ACCOUNTS`               | (none)           |
 | `log.file.path`                 |                  | `POSTICHE_LOG_FILE_PATH`          | (no log file)    |
 
 > Postiche is meant for development: the API has no authentication unless you set a token, so keep it on `127.0.0.1` or set `api.token` before listening on another address.

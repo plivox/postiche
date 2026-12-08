@@ -341,3 +341,49 @@ func TestAuthenticateCatchAll(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureAccount(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+
+	if _, err := s.Receive(ctx, Envelope{
+		To:  []string{"a@dev.test"},
+		Raw: []byte(raw),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	a, created, changed, delivered, err := s.EnsureAccount(ctx, "*", "one")
+	if err != nil || !created || changed || delivered != 1 || a.Address != "*" {
+		t.Fatalf("create: %+v %v %v %d %v", a, created, changed, delivered, err)
+	}
+
+	_, created, changed, _, err = s.EnsureAccount(ctx, "*", "one")
+	if err != nil || created || changed {
+		t.Fatalf("same password: %v %v %v", created, changed, err)
+	}
+
+	_, created, changed, _, err = s.EnsureAccount(ctx, "*", "two")
+	if err != nil || created || !changed {
+		t.Fatalf("new password: %v %v %v", created, changed, err)
+	}
+
+	if _, err := s.Authenticate(ctx, "x@dev.test", "two"); err != nil {
+		t.Errorf("login with the new password: %v", err)
+	}
+
+	if _, err := s.Authenticate(ctx, "x@dev.test", "one"); err == nil {
+		t.Error("login with the old password")
+	}
+
+	if _, _, _, _, err := s.EnsureAccount(
+		ctx,
+		"not an address",
+		"x",
+	); !errors.Is(
+		err,
+		ErrInvalid,
+	) {
+		t.Errorf("invalid address: %v", err)
+	}
+}

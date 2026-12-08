@@ -237,3 +237,50 @@ func (s *Store) DeleteAccount(ctx context.Context, address string) error {
 
 	return nil
 }
+
+// EnsureAccount creates an account, as CreateAccount, or sets the password
+// of the account if it exists. It reports whether it created the account,
+// changed its password, and how many queued messages it delivered.
+func (s *Store) EnsureAccount(
+	ctx context.Context,
+	address, password string,
+) (account *Account, created, changed bool, delivered int, err error) {
+	address, err = accountAddress(address)
+	if err != nil {
+		return nil, false, false, 0, err
+	}
+
+	account, hash, err := s.account(ctx, address)
+	if errors.Is(err, ErrNotFound) {
+		account, delivered, err = s.CreateAccount(ctx, address, password)
+
+		return account, err == nil, false, delivered, err
+	} else if err != nil {
+		return nil, false, false, 0, err
+	}
+
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil {
+		return account, false, false, 0, nil
+	}
+
+	if password == "" {
+		return nil, false, false, 0, fmt.Errorf(
+			"empty password: %w",
+			ErrInvalid,
+		)
+	}
+
+	newHash, err := bcrypt.GenerateFromPassword(
+		[]byte(password),
+		bcrypt.DefaultCost,
+	)
+	if err != nil {
+		return nil, false, false, 0, err
+	}
+
+	_, err = s.db.ExecContext(ctx,
+		`UPDATE accounts SET password_hash = ? WHERE id = ?`,
+		string(newHash), account.ID)
+
+	return account, false, err == nil, 0, err
+}
